@@ -1,0 +1,227 @@
+'use strict';
+/* 출퇴근 기록기 v2 — 계산 전용(화면 없음). node 시험과 브라우저가 같이 씁니다.
+   pts: [시각ms, 위도, 경도, 정확도m, 속도m/s|null] */
+const DAYS=['일','월','화','수','목','금','토'];
+const pad=n=>String(n).padStart(2,'0');
+function median(a){if(!a.length)return null;const b=[...a].sort((x,y)=>x-y),m=b.length>>1;return b.length%2?b[m]:(b[m-1]+b[m])/2}
+function pctile(a,p){if(!a.length)return null;const b=[...a].sort((x,y)=>x-y);return b[Math.min(b.length-1,Math.max(0,Math.ceil(p*b.length)-1))]}
+function mean(a){return a.length?a.reduce((x,y)=>x+y,0)/a.length:null}
+function hav(a,b,c,d){const R=6371000,r=Math.PI/180,dl=(c-a)*r,dg=(d-b)*r;const x=Math.sin(dl/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin(dg/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+const accOk=p=>p[3]==null||p[3]<=50;
+
+/* ===== 한 번의 운행 분석 ===== */
+function analyze(pts,live){
+  const n=pts.length;
+  const r={ver:2,n,gaps:0,maxGap:0,tripStart:null,tripEnd:null,durSec:0,distM:0,stops:[],stopSec:0,moveSec:0,avgKmh:0,curKmh:null,lastAcc:null,active:null,moved:false,a:null,b:null};
+  if(!n)return r;
+  const v=new Array(n).fill(null);let prevU=-1;
+  for(let i=0;i<n;i++){
+    const p=pts[i];
+    if(i>0){const dt=(p[0]-pts[i-1][0])/1000;if(dt>5)r.gaps++;if(dt>r.maxGap)r.maxGap=dt}
+    let s=null;
+    if(p[4]!=null&&p[4]>=0)s=p[4]*3.6;
+    else if(accOk(p)&&prevU>=0){const q=pts[prevU],dt=(p[0]-q[0])/1000;if(dt>0&&dt<=15)s=hav(q[1],q[2],p[1],p[2])/dt*3.6}
+    if(accOk(p))prevU=i;
+    v[i]=s;
+  }
+  r.curKmh=v[n-1];r.lastAcc=pts[n-1][3];
+  let s0=-1,e0=-1;
+  for(let i=0;i<n;i++){if(v[i]!=null&&v[i]>=7&&(i===n-1||v[i+1]==null||v[i+1]>=5)){s0=i;break}}
+  if(s0<0)return r;
+  for(let i=n-1;i>=0;i--){if(v[i]!=null&&v[i]>=7&&(i===0||v[i-1]==null||v[i-1]>=5)){e0=i;break}}
+  if(e0<s0)e0=s0;
+  const e=live?n-1:e0;
+  r.moved=true;r.tripStart=pts[s0][0];r.tripEnd=pts[e][0];
+  r.a=[pts[s0][1],pts[s0][2]];r.b=[pts[e][1],pts[e][2]];
+  // 누적 거리(정차 중 GPS 떨림 제외)
+  const od=new Array(n).fill(0);let lu=-1,acc=0;
+  for(let i=s0;i<=e;i++){
+    if(accOk(pts[i])){
+      if(lu>=0){const q=pts[lu],p=pts[i],dt=(p[0]-q[0])/1000,d=hav(q[1],q[2],p[1],p[2]);if(dt>0&&d/dt*3.6>=3)acc+=d}
+      lu=i;
+    }
+    od[i]=acc;
+  }
+  r.distM=acc;
+  // 정차: 3km/h 미만 5초 이상 → 6km/h 이상이면 끝
+  let cand=-1,act=null;
+  for(let i=s0;i<=e;i++){
+    const sp=v[i];if(sp==null)continue;
+    if(act){if(sp>=6){const t1=pts[i][0];r.stops.push({t0:act.t0,t1,dur:(t1-act.t0)/1000,la:act.la,lo:act.lo,od:act.od});act=null}}
+    else if(sp<3){if(cand<0)cand=i;else if(pts[i][0]-pts[cand][0]>=5000){act={t0:pts[cand][0],la:pts[cand][1],lo:pts[cand][2],od:Math.round(od[cand])};cand=-1}}
+    else cand=-1;
+  }
+  if(act){const t1=pts[n-1][0];r.active={t0:act.t0,dur:(t1-act.t0)/1000};r.stops.push({t0:act.t0,t1,dur:r.active.dur,la:act.la,lo:act.lo,od:act.od,ongoing:true})}
+  r.durSec=(r.tripEnd-r.tripStart)/1000;
+  r.stopSec=r.stops.reduce((a,s)=>a+s.dur,0);
+  r.moveSec=Math.max(0,r.durSec-r.stopSec);
+  r.avgKmh=r.moveSec>0?(r.distM/1000)/(r.moveSec/3600):0;
+  return r;
+}
+
+/* 기록 끝맺기. GPS가 비어도(다른 앱을 보느라 사파리가 멈춤) 시작·종료 시각만으로 '간이 기록'을 남깁니다. */
+function finalizeTrip(t,endT,by){
+  t.endedAt=endT;t.status='done';t.endedBy=by;
+  const s=analyze(t.pts,false),n=t.pts.length;
+  const total=(endT-t.startedAt)/1000,lastT=n?t.pts[n-1][0]:t.startedAt,tail=(endT-lastT)/1000;
+  if(by!=='recover'&&total>=300&&total<=4*3600&&(!s.moved||tail>90)){
+    s.coarse=true;
+    s.tripStart=(s.moved&&s.tripStart-t.startedAt<180000)?s.tripStart:t.startedAt;
+    s.moved=true;s.tripEnd=endT;s.durSec=(s.tripEnd-s.tripStart)/1000;
+    s.moveSec=Math.max(0,s.durSec-s.stopSec);
+  }
+  t.sum=s;return t;
+}
+const okTrip=t=>t.status==='done'&&t.sum&&t.sum.moved&&t.sum.durSec>=180;
+const fullTrip=t=>okTrip(t)&&!t.sum.coarse&&t.sum.a&&t.sum.distM>=1000;
+
+/* ===== 집·직장 위치를 기록에서 스스로 배움(폰 안에만 저장) ===== */
+function learnPlaces(trips){
+  const H=[],W=[];
+  trips.filter(fullTrip).forEach(t=>{const s=t.sum;if(t.dir==='out'){H.push(s.a);W.push(s.b)}else{W.push(s.a);H.push(s.b)}});
+  const mid=a=>a.length?[median(a.map(x=>x[0])),median(a.map(x=>x[1]))]:null;
+  return {home:mid(H),work:mid(W),n:H.length};
+}
+function guessDir(places,la,lo){
+  if(!places||!places.home||!places.work)return null;
+  const dh=hav(la,lo,places.home[0],places.home[1]),dw=hav(la,lo,places.work[0],places.work[1]);
+  if(Math.min(dh,dw)>2500)return null;
+  return dh<dw?'out':'in';
+}
+
+/* ===== 경로 A/B 자동 판별 ===== */
+const _trk=new Map();
+function sampleTrack(t,stepM){
+  const key=t.id+':'+stepM+':'+t.pts.length;if(_trk.has(key))return _trk.get(key);
+  const s=t.sum,out=[];let last=null;
+  for(const p of t.pts){
+    if(!accOk(p)||(s&&s.tripStart&&(p[0]<s.tripStart||p[0]>s.tripEnd)))continue;
+    if(!last||hav(last[0],last[1],p[1],p[2])>=stepM){last=[p[1],p[2]];out.push(last)}
+  }
+  _trk.set(key,out);return out;
+}
+function matchFrac(a,ref,tol){
+  if(!a.length||!ref.length)return 0;let hit=0;
+  for(const p of a){for(const q of ref){if(Math.abs(p[0]-q[0])<0.003&&Math.abs(p[1]-q[1])<0.004&&hav(p[0],p[1],q[0],q[1])<=tol){hit++;break}}}
+  return hit/a.length;
+}
+function classifyRoute(t,trips,def){
+  if(!t.sum||!t.sum.moved||t.sum.coarse)return {route:def,why:'기본값'};
+  const me=sampleTrack(t,100),sc={};
+  for(const L of ['A','B']){
+    const ref=trips.filter(x=>x.id!==t.id&&fullTrip(x)&&x.dir===t.dir&&x.route===L).sort((x,y)=>y.startedAt-x.startedAt)[0];
+    if(ref)sc[L]=matchFrac(me,sampleTrack(ref,100),130);
+  }
+  const a=sc.A,b=sc.B;
+  if(a==null&&b==null)return {route:def,why:'비교할 기록 없음'};
+  if(a!=null&&b!=null)return {route:a>=b?'A':'B',why:`A ${Math.round(a*100)}% · B ${Math.round(b*100)}% 일치`};
+  if(a!=null)return {route:a>=0.85?'A':'B',why:`A와 ${Math.round(a*100)}% 일치`};
+  return {route:b>=0.85?'B':'A',why:`B와 ${Math.round(b*100)}% 일치`};
+}
+
+/* ===== 신호(정차 지점) 학습 =====
+   같은 자리에서 2번 이상 멈춘 곳을 신호 후보로 묶고, 지나간 횟수 대비 걸린 비율·대기시간을 셉니다. */
+function buildSignals(trips,dir,meta){
+  const ts=trips.filter(t=>fullTrip(t)&&t.dir===dir),cl=[];
+  for(const t of ts){const s=t.sum;
+    for(const st of s.stops){
+      if(st.ongoing||st.dur<8||st.od==null)continue;
+      if(st.od<150||s.distM-st.od<150)continue; // 주차장 근처 제외
+      let c=cl.find(c=>hav(c.la,c.lo,st.la,st.lo)<=45);
+      if(!c){c={la:st.la,lo:st.lo,items:[]};cl.push(c)}
+      c.items.push({id:t.id,route:t.route,t0:st.t0,t1:st.t1,dur:st.dur,od:st.od,la:st.la,lo:st.lo});
+      c.la=mean(c.items.map(x=>x.la));c.lo=mean(c.items.map(x=>x.lo));
+    }
+  }
+  const out=[];
+  for(const c of cl){
+    const ids=new Set(c.items.map(x=>x.id));if(ids.size<2)continue;
+    let pass=0;const routes=new Set();
+    for(const t of ts){const tr=sampleTrack(t,25);
+      if(tr.some(p=>Math.abs(p[0]-c.la)<0.0006&&Math.abs(p[1]-c.lo)<0.0008&&hav(p[0],p[1],c.la,c.lo)<=45)){pass++;routes.add(t.route)}}
+    const w=c.items.map(x=>x.dur);
+    const m=(meta||[]).find(m=>m.dir===dir&&hav(m.la,m.lo,c.la,c.lo)<=60)||{};
+    out.push({dir,la:c.la,lo:c.lo,od:median(c.items.map(x=>x.od)),pass:Math.max(pass,ids.size),stopN:ids.size,
+      rate:ids.size/Math.max(pass,ids.size),waitMed:median(w),waitP90:pctile(w,.9),waitMax:Math.max(...w),
+      onsets:c.items.map(x=>x.t1),routes:[...routes].sort(),name:m.name||'',cycle:m.cycle||0});
+  }
+  out.sort((a,b)=>a.od-b.od);
+  out.forEach((s,i)=>{if(!s.name)s.name='신호 '+(i+1)});
+  return out;
+}
+/* 신호 주기 맞추기: 초록이 켜진 시각(=정차 뒤 다시 출발한 시각)을 주기로 나눈 나머지가 한곳에 모이면 규칙적 */
+function phaseFit(onsets,C,nowMs){
+  if(!C||C<30)return null;
+  const day=86400000,tod=x=>((x%day)+day)%day,now=tod(nowMs);
+  const use=onsets.filter(t=>{let d=Math.abs(tod(t)-now);d=Math.min(d,day-d);return d<=90*60000&&nowMs-t<=60*day});
+  if(use.length<4)return {n:use.length,R:0,phi:0,C};
+  let sx=0,sy=0;for(const t of use){const th=2*Math.PI*((t/1000)%C)/C;sx+=Math.cos(th);sy+=Math.sin(th)}
+  const R=Math.hypot(sx,sy)/use.length;let phi=Math.atan2(sy,sx)/(2*Math.PI)*C;if(phi<0)phi+=C;
+  return {n:use.length,R,phi,C};
+}
+function autoCycle(onsets,nowMs){
+  let best=null;
+  for(let C=60;C<=240;C+=1){const f=phaseFit(onsets,C,nowMs);if(f&&f.n>=8&&(!best||f.R>best.R))best=f}
+  return best&&best.R>=0.85?best:null;
+}
+function sigModel(sig,nowMs){
+  const f=sig.cycle?phaseFit(sig.onsets,sig.cycle,nowMs):autoCycle(sig.onsets,nowMs);
+  if(!f)return null;
+  f.ok=f.n>=5&&f.R>=0.8;
+  f.G=Math.max(15,f.C-(sig.waitP90||f.C*0.6)-5); // 초록 길이 추정 = 주기 − 긴 대기
+  return f;
+}
+/* 다음 신호 찾기: 출발 후 달린 거리(odo)와 현재 위치로 앞에 있는 신호를 고름 */
+function nextSignal(sigs,la,lo,odo){
+  let best=null;
+  for(const s of sigs){
+    const ahead=s.od-odo;if(ahead<-80||ahead>3000)continue;
+    const d=hav(la,lo,s.la,s.lo);
+    if(d<25||Math.abs(d-ahead)>0.4*Math.max(ahead,0)+200)continue;
+    if(!best||d<best.d)best={sig:s,d};
+  }
+  return best;
+}
+/* 속도 조언. 제한속도를 넘는 속도는 절대 권하지 않습니다. */
+function advise(sig,d,kmh,nowMs,limit){
+  const base=`${sig.name} ${Math.round(d/10)*10}m · 걸릴 확률 ${Math.round(sig.rate*100)}% · 보통 ${Math.round(sig.waitMed)}초 대기`;
+  const m=sigModel(sig,nowMs);
+  if(!m||!m.ok||kmh==null||kmh<10)return {base,tip:'',lv:''};
+  const C=m.C,G=m.G,now=nowMs/1000,mod=x=>((x%C)+C)%C;
+  const v=kmh/3.6,eta=d/v,a=mod(now+eta-m.phi);
+  if(a>=2&&a<G-3)return {base,tip:'이 속도 그대로 → 초록에 통과',lv:'ok'};
+  const cur=mod(now-m.phi);
+  if(cur<G-5){const need=d/(G-4-cur)*3.6;if(need>kmh&&need<=limit)return {base,tip:`${Math.round(need)}km/h면 이번 초록에 통과 (제한 ${limit})`,lv:'ok'}}
+  const wait=C-a+3,slow=d/(eta+wait)*3.6;
+  if(slow>=25)return {base,tip:`${Math.min(Math.floor(slow/5)*5,limit)}km/h로 낮추면 멈추지 않고 통과`,lv:'warn'};
+  return {base,tip:'빨간불 예상 · 미리 발을 떼세요',lv:'bad'};
+}
+
+/* ===== 나만의 시간표 ===== */
+const minOfDay=t=>{const d=new Date(t);return d.getHours()*60+d.getMinutes()};
+const hm=m=>{m=((Math.round(m)%1440)+1440)%1440;return pad(Math.floor(m/60))+':'+pad(m%60)};
+function timetable(trips,dir,step){
+  const g={};
+  trips.filter(t=>okTrip(t)&&t.dir===dir).forEach(t=>{const b=Math.floor(minOfDay(t.sum.tripStart)/step)*step;(g[b]=g[b]||[]).push(t)});
+  return Object.keys(g).map(Number).sort((a,b)=>a-b).map(b=>{const d=g[b].map(t=>t.sum.durSec/60);
+    return {b,label:hm(b)+'~'+hm(b+step),n:d.length,med:median(d),p80:pctile(d,.8),min:Math.min(...d),max:Math.max(...d),arr:hm(b+step/2+median(d))}});
+}
+function durNear(trips,dir,m,win){
+  const all=trips.filter(t=>okTrip(t)&&t.dir===dir);
+  const near=all.filter(t=>{let d=Math.abs(minOfDay(t.sum.tripStart)-m);d=Math.min(d,1440-d);return d<=win});
+  const use=near.length>=3?near:all;
+  return {n:use.length,near:near.length>=3,d:use.map(t=>t.sum.durSec/60)};
+}
+function expectAt(trips,dir,m){
+  const x=durNear(trips,dir,m,30);if(!x.n)return null;
+  return {n:x.n,near:x.near,med:median(x.d),p80:pctile(x.d,.8)};
+}
+/* "몇 시까지 도착하려면 몇 시에 나가나": 막히는 날(80%선)+여유분을 넣고도 맞는 가장 늦은 출발 */
+function recommendDepart(trips,dir,target,buf){
+  for(let k=0;k<=36;k++){
+    const dep=target-5*k,e=expectAt(trips,dir,((dep%1440)+1440)%1440);if(!e)return null;
+    if(dep+e.p80+buf<=target)return {dep,med:e.med,p80:e.p80,n:e.n,near:e.near};
+  }
+  return null;
+}
+if(typeof module!=='undefined')module.exports={analyze,finalizeTrip,okTrip,fullTrip,learnPlaces,guessDir,sampleTrack,classifyRoute,buildSignals,phaseFit,autoCycle,sigModel,nextSignal,advise,timetable,expectAt,recommendDepart,hav,median,pctile,mean,hm,minOfDay,DAYS,pad};
