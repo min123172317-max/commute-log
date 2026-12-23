@@ -188,10 +188,11 @@ function advise(sig,d,kmh,nowMs,limit){
   const m=sigModel(sig,nowMs);
   if(!m||!m.ok||kmh==null||kmh<10)return {base,tip:'',lv:''};
   const C=m.C,G=m.G,now=nowMs/1000,mod=x=>((x%C)+C)%C;
-  const v=kmh/3.6,eta=d/v,a=mod(now+eta-m.phi);
-  if(a>=2&&a<G-3)return {base,tip:'이 속도 그대로 → 초록에 통과',lv:'ok'};
+  const over=kmh>limit,use=over?limit:kmh; // 제한속도보다 빠르면 제한속도로 달린다고 보고 계산
+  const v=use/3.6,eta=d/v,a=mod(now+eta-m.phi);
+  if(a>=2&&a<G-3)return over?{base,tip:`${limit}km/h로 낮추면 초록에 통과`,lv:'warn'}:{base,tip:'이 속도 그대로 → 초록에 통과',lv:'ok'};
   const cur=mod(now-m.phi);
-  if(cur<G-5){const need=d/(G-4-cur)*3.6;if(need>kmh&&need<=limit)return {base,tip:`${Math.round(need)}km/h면 이번 초록에 통과 (제한 ${limit})`,lv:'ok'}}
+  if(cur<G-5){const need=d/(G-4-cur)*3.6;if(need>use&&need<=limit)return {base,tip:`${Math.min(limit,Math.ceil(need))}km/h면 이번 초록에 통과 (제한 ${limit})`,lv:'ok'}}
   const wait=C-a+3,slow=d/(eta+wait)*3.6;
   if(slow>=25)return {base,tip:`${Math.min(Math.floor(slow/5)*5,limit)}km/h로 낮추면 멈추지 않고 통과`,lv:'warn'};
   return {base,tip:'빨간불 예상 · 미리 발을 떼세요',lv:'bad'};
@@ -206,22 +207,50 @@ function timetable(trips,dir,step){
   return Object.keys(g).map(Number).sort((a,b)=>a-b).map(b=>{const d=g[b].map(t=>t.sum.durSec/60);
     return {b,label:hm(b)+'~'+hm(b+step),n:d.length,med:median(d),p80:pctile(d,.8),min:Math.min(...d),max:Math.max(...d),arr:hm(b+step/2+median(d))}});
 }
-function durNear(trips,dir,m,win){
-  const all=trips.filter(t=>okTrip(t)&&t.dir===dir);
-  const near=all.filter(t=>{let d=Math.abs(minOfDay(t.sum.tripStart)-m);d=Math.min(d,1440-d);return d<=win});
-  const use=near.length>=3?near:all;
-  return {n:use.length,near:near.length>=3,d:use.map(t=>t.sum.durSec/60)};
+/* 예상 소요시간에 쓸 기록 고르기.
+   교대근무라 새벽·저녁 기록이 섞이면 틀리므로, 출발 시각이 가까운 기록부터 씁니다:
+   ±30분 → ±60분 → ±120분 순으로 넓히고, 각 단계에서 같은 요일 종류(평일/주말)가 3회 이상이면 그것만 씁니다.
+   어느 단계도 3회가 안 되면 전체 기록으로 대신하고 near=false로 알립니다. */
+const isWeekend=t=>{const d=new Date(t).getDay();return d===0||d===6};
+function durNear(trips,dir,m,opt){
+  const all=trips.filter(t=>okTrip(t)&&t.dir===dir),wk=opt&&opt.weekend!=null?!!opt.weekend:null;
+  const gap=t=>{const d=Math.abs(minOfDay(t.sum.tripStart)-m);return Math.min(d,1440-d)};
+  const pack=(use,near,win,dayType)=>({n:use.length,near,win,dayType,d:use.map(t=>t.sum.durSec/60)});
+  for(const win of [30,60,120]){
+    const inWin=all.filter(t=>gap(t)<=win);
+    if(wk!=null){const same=inWin.filter(t=>isWeekend(t.sum.tripStart)===wk);if(same.length>=3)return pack(same,true,win,true)}
+    if(inWin.length>=3)return pack(inWin,true,win,false);
+  }
+  return pack(all,false,0,false);
 }
-function expectAt(trips,dir,m){
-  const x=durNear(trips,dir,m,30);if(!x.n)return null;
-  return {n:x.n,near:x.near,med:median(x.d),p80:pctile(x.d,.8)};
+function expectAt(trips,dir,m,opt){
+  const x=durNear(trips,dir,m,opt);if(!x.n)return null;
+  return {n:x.n,near:x.near,win:x.win,dayType:x.dayType,med:median(x.d),p80:pctile(x.d,.8)};
 }
 /* "몇 시까지 도착하려면 몇 시에 나가나": 막히는 날(80%선)+여유분을 넣고도 맞는 가장 늦은 출발 */
-function recommendDepart(trips,dir,target,buf){
+function recommendDepart(trips,dir,target,buf,opt){
   for(let k=0;k<=36;k++){
-    const dep=target-5*k,e=expectAt(trips,dir,((dep%1440)+1440)%1440);if(!e)return null;
-    if(dep+e.p80+buf<=target)return {dep,med:e.med,p80:e.p80,n:e.n,near:e.near};
+    const dep=target-5*k,e=expectAt(trips,dir,((dep%1440)+1440)%1440,opt);if(!e)return null;
+    if(dep+e.p80+buf<=target)return {dep,med:e.med,p80:e.p80,n:e.n,near:e.near,win:e.win,dayType:e.dayType};
   }
   return null;
 }
-if(typeof module!=='undefined')module.exports={analyze,finalizeTrip,okTrip,fullTrip,learnPlaces,guessDir,sampleTrack,classifyRoute,buildSignals,phaseFit,autoCycle,sigModel,nextSignal,advise,timetable,expectAt,recommendDepart,hav,median,pctile,mean,hm,minOfDay,DAYS,pad};
+/* 홈 화면 '출발까지 남은 시간'. now(ms) 기준으로 다음에 오는 도착 목표 시각(target, 분)을 잡고,
+   그날이 평일인지 주말인지에 맞는 기록으로 출발 시각을 냅니다. leftMin<0 이면 이미 출발 시각이 지난 것. */
+function departPlan(trips,dir,target,buf,now){
+  const d=new Date(now),m=d.getHours()*60+d.getMinutes(),untilT=((target-m)%1440+1440)%1440;
+  const weekend=isWeekend(now+untilT*60000),r=recommendDepart(trips,dir,target,buf,{weekend});
+  if(!r)return null;
+  return Object.assign(r,{weekend,untilT,leftMin:untilT-(target-r.dep)});
+}
+/* 운행 중 남은 시간(초). 달린 거리의 비율만큼 보통 소요시간을 덜어 내므로, 초반에 막혔으면 도착 예상도 같이 늦어집니다.
+   평소 거리를 모르거나 아직 300m도 안 갔으면 '보통 소요시간 − 지난 시간'으로 대신합니다. */
+function etaRemain(medMin,typDistM,elapsedSec,distM){
+  if(medMin==null)return null;
+  if(typDistM&&distM>=300)return Math.max(0,1-distM/typDistM)*medMin*60;
+  return Math.max(0,medMin*60-elapsedSec);
+}
+function typicalDist(trips,dir){return median(trips.filter(t=>fullTrip(t)&&t.dir===dir).map(t=>t.sum.distM))}
+/* 가져오기 파일의 기록이 이 앱 형식인지 확인(깨진 기록 하나가 목록 전체를 못 쓰게 만들지 않도록) */
+const validTrip=t=>!!t&&typeof t.id==='string'&&typeof t.startedAt==='number'&&Array.isArray(t.pts)&&t.status==='done'&&(t.dir==='out'||t.dir==='in');
+if(typeof module!=='undefined')module.exports={analyze,finalizeTrip,okTrip,fullTrip,learnPlaces,guessDir,sampleTrack,classifyRoute,buildSignals,phaseFit,autoCycle,sigModel,nextSignal,advise,timetable,expectAt,recommendDepart,departPlan,etaRemain,typicalDist,validTrip,isWeekend,durNear,hav,median,pctile,mean,hm,minOfDay,DAYS,pad};

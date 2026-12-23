@@ -1,4 +1,5 @@
 'use strict';
+process.env.TZ='Asia/Seoul'; // 시각 계산이 실제 쓰는 곳(한국)과 같게
 const assert=require('assert'),C=require('../core.js'),{makeTrip}=require('./sim.js');
 const day=86400000,base=new Date(2026,11,1,6,30,0).getTime();
 const trips=[];
@@ -29,6 +30,7 @@ console.log('주기 맞춤',m&&{n:m.n,R:+m.R.toFixed(2),phi:Math.round(m.phi),G:
 // 5) 조언: 제한속도를 넘는 숫자는 절대 안 나옴
 const sg=sig.find(x=>x.name==='시험사거리');
 for(let k=0;k<400;k++){const a=C.advise(sg,100+k*5,20+k%70,base+13*day+k*1700,60);const mm=/(\d+)km\/h/.exec(a.tip);if(mm)assert(+mm[1]<=60,a.tip)}
+for(let k=0;k<400;k++){const kmh=61+k%60,a=C.advise(sg,100+k*5,kmh,base+13*day+k*1700,60);assert(!/그대로/.test(a.tip),'과속을 그대로 두라고 하면 안 됨: '+a.tip);const mm=/(\d+)km\/h/.exec(a.tip);if(mm)assert(+mm[1]<=60,a.tip)}
 // 6) 다음 신호
 const p=outs[0].pts.find(q=>q[0]>=outs[0].sum.tripStart+60000),lv=C.analyze(outs[0].pts.filter(q=>q[0]<=p[0]),true);
 const nx=C.nextSignal(sig,p[1],p[2],lv.distM);assert(nx&&nx.d>0,'다음 신호');console.log('다음 신호',nx.sig.name,Math.round(nx.d)+'m',C.advise(nx.sig,nx.d,55,p[0],60));
@@ -41,4 +43,30 @@ assert(c1.sum.coarse&&Math.round(c1.sum.durSec/60)===38&&C.okTrip(c1)&&!C.fullTr
 const full=makeTrip('c2',base,'A','out',60,7);full.pts=full.pts.slice(0,200);C.finalizeTrip(full,base+30*60000,'stopurl');
 assert(full.sum.coarse&&full.sum.tripEnd===base+30*60000&&full.sum.tripStart>base);
 const tiny={id:'c3',dir:'out',route:'A',startedAt:base,pts:[],status:'recording'};C.finalizeTrip(tiny,base+60000,'stopurl');assert(!C.okTrip(tiny));
+// 9) 예상 소요시간: 가까운 시간대·같은 요일 종류를 먼저 씀 (계산 과정을 손으로 따라갈 수 있는 작은 예)
+const mk=(id,y,mo,d,h,mi,min,dir)=>{const st=new Date(y,mo,d,h,mi).getTime();return C.finalizeTrip({id,dir:dir||'out',route:'A',startedAt:st,pts:[],status:'recording'},st+min*60000,'stopurl')};
+const T=[];
+[7,8,9,10,11].forEach((d,i)=>T.push(mk('wd'+i,2026,11,d,6,30,[40,42,38,41,50][i])));   // 평일 새벽 06:30: 38 40 41 42 50 → 중앙 41, 80%선 42
+[5,6,12].forEach((d,i)=>T.push(mk('we'+i,2026,11,d,6,30,[25,27,26][i])));               // 주말 새벽 06:30: 25 26 27 → 중앙 26, 80%선 27
+[7,8,9].forEach((d,i)=>T.push(mk('nt'+i,2026,11,d,18,30,[60,62,64][i])));               // 평일 저녁 18:30: 60 62 64
+let e=C.expectAt(T,'out',6*60+30,{weekend:false});assert.deepStrictEqual([e.n,e.med,e.p80,e.win,e.dayType],[5,41,42,30,true]);
+e=C.expectAt(T,'out',6*60+30,{weekend:true});assert.deepStrictEqual([e.n,e.med,e.p80,e.dayType],[3,26,27,true]);
+e=C.expectAt(T,'out',6*60+30);assert.deepStrictEqual([e.n,e.med,e.dayType],[8,39,false]);            // 요일을 모르면 섞어서: 25 26 27 38 40 41 42 50 → (38+40)/2
+e=C.expectAt(T,'out',7*60+20,{weekend:false});assert.deepStrictEqual([e.n,e.med,e.win,e.near],[5,41,60,true]); // 50분 떨어진 시각 → ±60분으로 넓혀 새벽 기록만(저녁 기록은 안 섞임)
+e=C.expectAt(T,'out',12*60,{weekend:false});assert.deepStrictEqual([e.n,e.near],[11,false]);         // 근처 기록이 없으면 전체로 대신하고 알림
+// 10) 출발까지 남은 시간: 12/14(월) 05:00에 07:30 도착 목표, 여유 5분 → 06:40 출발(06:40+42+5=07:27), 100분 남음
+let dp=C.departPlan(T,'out',7*60+30,5,new Date(2026,11,14,5,0).getTime());
+assert.deepStrictEqual([C.hm(dp.dep),dp.leftMin,dp.weekend],['06:40',100,false]);
+dp=C.departPlan(T,'out',7*60+30,5,new Date(2026,11,14,7,0).getTime());assert.strictEqual(dp.leftMin,-20,'출발 시각이 20분 지남');
+dp=C.departPlan(T,'out',7*60+30,5,new Date(2026,11,11,22,0).getTime());                               // 금요일 밤 → 다음 07:30은 토요일
+assert.deepStrictEqual([dp.weekend,C.hm(dp.dep)],[true,'06:55']);                                     // 06:55+27+5=07:27
+// 11) 운행 중 남은 시간: 보통 40분·평소 12km. 6km 왔으면 20분 남음(지난 시간이 얼마든). 거리를 모르면 40분−지난 시간
+assert.strictEqual(C.etaRemain(40,12000,25*60,6000),20*60);assert.strictEqual(C.etaRemain(40,null,25*60,0),15*60);assert.strictEqual(C.etaRemain(40,12000,99*60,13000),0);
+// 12) 가져오기 검사
+assert(C.validTrip(T[0])&&!C.validTrip({id:'x'})&&!C.validTrip(null)&&!C.validTrip({id:'x',startedAt:1,pts:[],status:'recording',dir:'out'}));
+// 13) 캐시 이름: index.html과 sw.js가 같은 core.js 판 번호를 가리켜야 폰에 옛 계산 파일이 남지 않음
+const fs=require('fs'),rd2=f=>fs.readFileSync(require('path').join(__dirname,'..',f),'utf8');
+const vi=/core\.js\?v=(\d+)/.exec(rd2('index.html')),vs=/core\.js\?v=(\d+)/.exec(rd2('sw.js'));assert(vi&&vs&&vi[1]===vs[1],'core.js 판 번호가 index.html과 sw.js에서 다름');
+// 14) 공개 저장소: 실제 좌표처럼 보이는 숫자(소수 4자리 이상 위·경도)가 앱 파일에 없어야 함
+for(const f of ['index.html','core.js','sw.js','README.md','CLAUDE.md','docs/PLAN.md','docs/SHORTCUT.md'])assert(!/\b(3[3-8]|12[4-9]|13[01])\.\d{4,}\b/.test(rd2(f)),f+'에 좌표로 보이는 숫자');
 console.log('모든 시험 통과');

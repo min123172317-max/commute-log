@@ -1,4 +1,5 @@
 'use strict';
+process.env.TZ='Asia/Seoul'; // 가짜 기록의 시각이 브라우저(한국 시각)와 같게
 // 화면 시험: 가짜 기록 27개를 넣고, 단축어 주소(?go=1)로 열어 가짜 GPS로 한 번 달려 봅니다.
 const {chromium}=require('playwright'),http=require('http'),fs=require('fs'),path=require('path');
 const C=require('../core.js'),{makeTrip}=require('./sim.js');
@@ -21,14 +22,26 @@ const srv=http.createServer((q,r)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await pg.evaluate(async ts=>{for(const t of ts)await DB.put(t);settings.sig=[];settings.per='2026-12-01';saveSettings()},trips);
   // 신호 주기 하나 넣어 두기(5km 지점, 150초)
   await pg.evaluate(async()=>{await loadTrips();const s=buildSignals(TRIPS,'out',[]).find(x=>Math.abs(x.od-5000)<300);settings.sig=[{dir:'out',la:s.la,lo:s.lo,name:'시험사거리',cycle:150}];settings.dir='in';saveSettings()});
+  // 홈: 도착 목표 07:30 → 출발 시각과 남은 시간(지금 06:33). 화면이 옆으로 넘치지 않는지도 봄
+  const noOverflow=async name=>{const w=await pg.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth);if(w>0)throw new Error(name+' 화면이 옆으로 '+w+'px 넘침')};
+  await pg.evaluate(async()=>{settings.dir='out';settings.tgt_out='07:30';saveSettings();await goHome()});
+  const plan=await pg.textContent('#planBox');
+  if(!/07:0\d 출발/.test(plan)||!/3\d분 뒤/.test(plan)||!/평일/.test(plan))throw new Error('홈 출발 안내가 이상함: '+plan);
+  await noOverflow('홈');await pg.screenshot({path:OUT+'/home_plan.png',fullPage:true});
+  await pg.clock.runFor(40*60000); // 07:13 → 출발 시각이 지남
+  const late=await pg.textContent('#planBox');if(!/지남/.test(late))throw new Error('출발 시각이 지났는데 알리지 않음: '+late);
+  await pg.screenshot({path:OUT+'/home_late.png'});
+  await pg.fill('#homeTgt','08:10');await pg.dispatchEvent('#homeTgt','change');
+  if(!/07:4\d 출발/.test(await pg.textContent('#planBox')))throw new Error('홈에서 목표 시각을 바꿔도 반영되지 않음');
+  await pg.evaluate(()=>{settings.tgt_out='07:30';settings.dir='in';saveSettings()});
   await pg.goto('http://localhost:8765/?go=1');await pg.clock.runFor(500);
   if(!(await pg.isVisible('#v-rec')))throw new Error('?go=1 자동 시작 실패');
-  let tips=new Set(),shot=false;
+  let tips=new Set(),shot=false,etaTxt='';
   const feed=async p=>{await pg.evaluate(p=>{window.__cb&&window.__cb({coords:{latitude:p[1],longitude:p[2],accuracy:p[3],speed:p[4]},timestamp:Date.now()})},p);await pg.clock.runFor(1000)};
   for(let i=0;i<live.length;i++){
     await feed(live[i]);
     if(i%5===0){const t=await pg.evaluate(()=>document.querySelector('#r-adv').classList.contains('hide')?'':document.querySelector('#r-tip').textContent);if(t)tips.add(t.replace(/\d+/g,'N'));
-      if(!shot&&/km\/h|통과/.test(t)){await pg.screenshot({path:OUT+'/hud.png'});shot=true}}
+      if(!shot&&/km\/h|통과/.test(t)){await pg.screenshot({path:OUT+'/hud.png'});shot=true;await noOverflow('운행');etaTxt=await pg.textContent('#r-eta')}}
     if(i===300&&!shot)await pg.screenshot({path:OUT+'/hud0.png'});
   }
   const dirLive=await pg.evaluate(()=>rec&&rec.dir);
@@ -38,8 +51,10 @@ const srv=http.createServer((q,r)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await pg.screenshot({path:OUT+'/result.png',fullPage:true});
   const res=await pg.evaluate(()=>{const t=done()[0];return {dir:t.dir,route:t.route,why:t.routeWhy,by:t.endedBy,min:Math.round(t.sum.durSec/60),stops:t.sum.stops.length,coarse:!!t.sum.coarse}});
   await pg.click('#btnResHome');await pg.clock.runFor(300);await pg.screenshot({path:OUT+'/home.png',fullPage:true});
-  await pg.click('nav [data-v=time]');await pg.clock.runFor(300);await pg.click('#segStat [data-v=out]');await pg.fill('#tgt','07:30');await pg.dispatchEvent('#tgt','change');await pg.screenshot({path:OUT+'/time.png',fullPage:true});
-  await pg.click('nav [data-v=sig]');await pg.clock.runFor(300);await pg.click('#segSig [data-v=out]');await pg.screenshot({path:OUT+'/sig.png',fullPage:true});
+  await pg.click('nav [data-v=time]');await pg.clock.runFor(300);await pg.click('#segStat [data-v=out]');await pg.fill('#tgt','07:30');await pg.dispatchEvent('#tgt','change');await pg.screenshot({path:OUT+'/time.png',fullPage:true});await noOverflow('시간표');
+  const ttRows=await pg.locator('.tt').count(),listed=await pg.locator('#tripList .trip').count();await pg.click('#btnMore');const listed2=await pg.locator('#tripList .trip').count();
+  await pg.setViewportSize({width:320,height:568});await noOverflow('시간표(작은 폰)');await pg.click('nav [data-v=home]');await pg.clock.runFor(300);await noOverflow('홈(작은 폰)');await pg.screenshot({path:OUT+'/home_320.png'});await pg.setViewportSize({width:390,height:844});
+  await pg.click('nav [data-v=sig]');await pg.clock.runFor(300);await pg.click('#segSig [data-v=out]');await pg.screenshot({path:OUT+'/sig.png',fullPage:true});await noOverflow('신호');
   await pg.click('nav [data-v=set]');await pg.screenshot({path:OUT+'/set.png',fullPage:true});
   // 끊김 시험: 시작 직후 페이지가 죽고 40분 뒤 종료 주소로 열림 → 간이 기록
   await pg.clock.runFor(5*60000);await pg.goto('http://localhost:8765/?go=1');await pg.clock.runFor(500);
@@ -50,7 +65,7 @@ const srv=http.createServer((q,r)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   // 이어받기: 기록 중 새로 고침
   await pg.clock.runFor(5*60000);await pg.goto('http://localhost:8765/?go=1');await pg.clock.runFor(500);await pg.waitForSelector('#v-rec:not(.hide)',{timeout:5000});await pg.evaluate(()=>saveRec());await pg.reload();await pg.clock.runFor(500);await pg.waitForSelector('#v-rec:not(.hide)',{timeout:5000});
   const resumed=await pg.evaluate(()=>!!rec&&document.querySelector('#v-home').classList.contains('hide'));
-  console.log(JSON.stringify({dirLive,res,tips:[...tips],started2:st2,res2,resumed,errs},null,1));
+  console.log(JSON.stringify({plan:plan.replace(/\s+/g,' '),late:late.replace(/\s+/g,' '),etaTxt,ttRows,listed,listed2,dirLive,res,tips:[...tips],started2:st2,res2,resumed,errs},null,1));
   await b.close();srv.close();
-  if(errs.length||dirLive!=='out'||res.route!=='A'||res.by!=='auto'||!res2.coarse||res2.min!==40||!resumed)process.exit(1);
+  if(!/남음/.test(etaTxt)||ttRows<2||listed!==8||listed2<=8||errs.length||dirLive!=='out'||res.route!=='A'||res.by!=='auto'||!res2.coarse||res2.min!==40||!resumed)process.exit(1);
 })().catch(e=>{console.error(e);process.exit(1)});

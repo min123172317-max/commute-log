@@ -13,6 +13,7 @@
 <style>
 :root{--bg:#0b0f14;--card:#151b23;--line:#243040;--tx:#e8eef5;--sub:#8fa1b5;--ac:#4ea1ff;--ok:#3ddc84;--warn:#ffb84d;--bad:#ff5c5c}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{word-break:keep-all;overflow-wrap:anywhere}.tip,.note,.big{text-wrap:balance}
 html,body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",system-ui,sans-serif}
 body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 body.recmode{--bg:#000;--card:#07090c;--line:#161d27}
@@ -40,7 +41,7 @@ body.recmode .kv{background:#000}
 .kv .k{font-size:12px;color:var(--sub)}
 .kv .v{font-size:20px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
 .kv .v small{font-size:12px;color:var(--sub);font-weight:500}
-.big{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.15}
+.big{font-size:clamp(23px,7.6vw,30px);font-weight:800;font-variant-numeric:tabular-nums;line-height:1.15}
 .speed{font-size:84px;font-weight:800;text-align:center;line-height:1;font-variant-numeric:tabular-nums;margin:6px 0 2px}
 .speed small{font-size:18px;color:var(--sub);font-weight:600}
 .state{text-align:center;font-size:20px;font-weight:700;margin-bottom:10px}
@@ -72,6 +73,31 @@ nav button{flex:1;border:0;background:transparent;color:var(--sub);font-size:14p
 nav button.on{color:var(--ac)}
 a{color:var(--ac)}
 .hide{display:none!important}
+/* 운행 화면: 운전 중 한눈에 읽히도록 조언은 색 띠, 숫자는 크게 */
+.adv{margin-top:12px;border-radius:14px;padding:12px 10px;background:#0f151c;border:1px solid var(--line)}
+.adv.ok{background:#0c2a18;border-color:#1c5a34}.adv.warn{background:#33260a;border-color:#6a5016}.adv.bad{background:#3a1212;border-color:#742626}
+.adv .tip{font-size:26px}.adv .note{text-align:center;margin-top:4px;color:#b9c6d6}
+.kv.wide{grid-column:1/-1;display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.kv.wide .v{font-size:34px;margin:0}.kv.wide .v small{font-size:15px}
+.recbtns{display:flex;gap:8px}.recbtns .btn{margin-top:0;min-height:60px}.recbtns #btnFlip{flex:1;font-size:15px}.recbtns #btnStop{flex:1.6;font-size:19px}
+/* 홈: 언제 나가야 하는지 */
+.plan{margin-bottom:10px}.plan.warn{border-color:#6a5016;background:#2a2009}.plan.bad{border-color:#742626;background:#301010}
+.plan .top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.plan input[type=time]{width:auto;min-width:118px;padding:8px 10px;text-align:center}
+.plan .st{font-size:16px;font-weight:700;color:var(--ok);margin:1px 0 3px}
+.plan.warn .st{color:var(--warn)}.plan.bad .st{color:var(--bad)}
+/* 시간표: 막대 = 보통(진한 색) ~ 막힐 때(옅은 색) */
+.tt{display:grid;grid-template-columns:64px 1fr auto;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.tt:last-of-type{border-bottom:0}
+.tt .tl{font-weight:700}.tt small{display:block;font-size:12px;color:var(--sub);font-weight:500}
+.tt .tb{position:relative;height:14px;border-radius:7px;background:#0f151c;overflow:hidden}
+.tt .tb i,.tt .tb b{position:absolute;left:0;top:0;bottom:0;border-radius:7px}.tt .tb i{background:#27507f}.tt .tb b{background:var(--ac)}
+.tt .tv{text-align:right;font-weight:700;min-width:104px}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--sub);margin:2px 0 4px}.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;background:var(--ac);vertical-align:-1px}.legend span.p::before{background:#27507f}
+nav button{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;padding:9px 0 8px;min-height:56px}
+nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+button:active,.btn:active{filter:brightness(1.25)}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 code{font-size:12px;word-break:break-all;color:#9fc8ff}
 </style>
 </head>
@@ -84,6 +110,7 @@ code{font-size:12px;word-break:break-all;color:#9fc8ff}
   <div class="card">
     <div class="seg" id="segDir"><button data-v="out">출근</button><button data-v="in">퇴근</button></div>
     <div id="expectBox"></div>
+    <div id="planBox"></div>
     <button class="btn primary" id="btnStart">출발 (기록 시작)</button>
     <div class="note">누르고 폰을 거치대에 두면 끝입니다. 출발·도착·경로(A/B)·정차는 자동으로 잡습니다. 운전 중에는 화면을 만지지 마세요.</div>
   </div>
@@ -95,17 +122,15 @@ code{font-size:12px;word-break:break-all;color:#9fc8ff}
   <div class="card">
     <div class="state wait" id="r-state">출발 대기</div>
     <div class="speed"><span id="r-speed">--</span> <small>km/h</small></div>
-    <div id="r-adv" class="hide" style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
-      <div class="tip" id="r-tip"></div><div class="note" id="r-base" style="text-align:center;margin-top:2px"></div>
-    </div>
+    <div id="r-adv" class="adv hide"><div class="tip" id="r-tip"></div><div class="note" id="r-base"></div></div>
   </div>
   <div class="card"><div class="grid">
+    <div class="kv wide"><div class="k">도착 예상</div><div class="v" id="r-eta">--</div></div>
     <div class="kv"><div class="k">출발 후</div><div class="v" id="r-el">0:00</div></div>
-    <div class="kv"><div class="k">도착 예상</div><div class="v" id="r-eta">--</div></div>
     <div class="kv"><div class="k">이동거리</div><div class="v" id="r-dist">0.0 <small>km</small></div></div>
-    <div class="kv"><div class="k">정차</div><div class="v" id="r-stops">0</div></div>
+    <div class="kv" style="grid-column:1/-1"><div class="k">정차</div><div class="v" id="r-stops">0</div></div>
   </div><div class="note" id="r-wake"></div></div>
-  <div class="row"><button class="btn small" id="btnFlip"></button><button class="btn small danger" id="btnStop">도착 (기록 종료)</button></div>
+  <div class="recbtns"><button class="btn" id="btnFlip"></button><button class="btn danger" id="btnStop">도착 (기록 종료)</button></div>
   <div class="note">도착지 근처에서 2분 서 있으면 자동으로 끝납니다. 다른 앱(내비)을 앞에 띄우면 아이폰이 위치 기록을 멈추지만, 출발·도착 시각은 남습니다.</div>
 </section>
 
@@ -155,16 +180,20 @@ code{font-size:12px;word-break:break-all;color:#9fc8ff}
   <div class="note"><a href="v1.html">옛 버전(v1) 열기</a> · 같은 기록을 씁니다.</div>
 </section>
 </div>
-<nav id="nav"><button data-v="home">홈</button><button data-v="time">시간표</button><button data-v="sig">신호</button><button data-v="set">설정</button></nav>
+<nav id="nav"><button data-v="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg>홈</button><button data-v="time"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>시간표</button><button data-v="sig"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2.5" width="8" height="19" rx="3"/><circle cx="12" cy="7.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="16.5" r="1.4"/></svg>신호</button><button data-v="set"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>설정</button></nav>
 <div class="toast" id="toast"></div>
 
-<script src="core.js?v=2"></script>
+<script src="core.js?v=3"></script>
 <script>
 'use strict';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function fmtDur(s){s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h?`${h}시간 ${m}분`:m?`${m}분 ${x}초`:`${x}초`}
 const fmtMin=m=>Math.round(m)+'분';
+const fmtLeft=m=>{m=Math.round(Math.abs(m));return m>=60?`${Math.floor(m/60)}시간 ${m%60}분`:`${m}분`};
+// 예상값이 어떤 기록으로 계산됐는지(믿을 만한 정도를 같이 보여 줌)
+const basis=(e,weekend)=>e.near?`${e.dayType?(weekend?'주말 ':'평일 '):''}앞뒤 ${e.win}분 안 기록 ${e.n}회`:`가까운 시간대 기록이 적어 전체 ${e.n}회로 계산`;
+const tgtMin=dir=>{const v=settings['tgt_'+dir];if(!v)return null;const [H,M]=v.split(':').map(Number);return H*60+M};
 function fmtClock(s){s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h?`${h}:${pad(m)}:${pad(x)}`:`${m}:${pad(x)}`}
 function fmtTime(t){const d=new Date(t);return `${pad(d.getHours())}:${pad(d.getMinutes())}`}
 function fmtDate(t){const d=new Date(t);return `${d.getMonth()+1}/${d.getDate()}(${DAYS[d.getDay()]})`}
@@ -215,18 +244,34 @@ function bindTrips(el){el.onclick=e=>{const r=e.target.closest('.trip');if(!r)re
 /* ===== 홈 ===== */
 function renderHome(){
   $('#segDir').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===settings.dir));
-  const now=new Date(),m=now.getHours()*60+now.getMinutes(),ts=scoped(),e=expectAt(ts,settings.dir,m);
-  $('#expectBox').innerHTML=e?`<div class="kv" style="margin-bottom:10px"><div class="k">지금 ${dirLabel(settings.dir)} 출발하면 (${e.near?'이 시간대':'전체'} 기록 ${e.n}회)</div><div class="big">${fmtMin(e.med)} · ${hm(m+e.med)} 도착</div><div class="k">막히는 날은 ${fmtMin(e.p80)} (${hm(m+e.p80)})</div></div>`
-    :`<div class="note" style="margin:0 2px 10px">${dirLabel(settings.dir)} 기록이 쌓이면 여기에 "지금 나가면 몇 분, 몇 시 도착"이 나옵니다.</div>`;
-  const last=done().filter(t=>t.dir===settings.dir).slice(0,4),L=$('#lastTrips');
+  const now=new Date(),m=now.getHours()*60+now.getMinutes(),ts=scoped(),dir=settings.dir,wk=isWeekend(now.getTime()),e=expectAt(ts,dir,m,{weekend:wk});
+  $('#expectBox').innerHTML=e?`<div class="kv" style="margin-bottom:10px"><div class="k">지금 ${dirLabel(dir)} 출발하면</div><div class="big">${fmtMin(e.med)} · ${hm(m+e.med)} 도착</div><div class="k">막히는 날은 ${fmtMin(e.p80)} (${hm(m+e.p80)}) · ${basis(e,wk)}</div></div>`
+    :`<div class="note" style="margin:0 2px 10px">${dirLabel(dir)} 기록이 쌓이면 여기에 "지금 나가면 몇 분, 몇 시 도착"이 나옵니다.</div>`;
+  // 언제 나가야 하나: 도착 목표 시각 → 출발 시각과 남은 시간
+  const PB=$('#planBox');
+  if(document.activeElement&&document.activeElement.id==='homeTgt')return; // 시각을 고르는 중에는 다시 그리지 않음
+  const tg=tgtMin(dir),P=tg!=null?departPlan(ts,dir,tg,settings.buf,now.getTime()):null;
+  let body,cls='';
+  if(tg==null)body=`<div class="k" style="margin-top:6px">도착해야 하는 시각을 넣으면 언제 나가야 하는지 알려 드립니다.</div>`;
+  else if(!P)body=`<div class="k" style="margin-top:6px">${dirLabel(dir)} 기록이 쌓이면 출발 시각이 나옵니다.</div>`;
+  else{
+    const late=P.leftMin<0;cls=late?'bad':P.leftMin<=15?'warn':'';
+    body=`<div class="big">${hm(P.dep)} 출발</div><div class="st">${late?fmtLeft(P.leftMin)+' 지남 · 지금 나가세요':P.leftMin===0?'지금 출발':fmtLeft(P.leftMin)+' 뒤에 출발'}</div>
+      <div class="k">막히는 날 ${fmtMin(P.p80)} + 여유 ${settings.buf}분 · ${basis(P,P.weekend)}</div>`;
+  }
+  PB.innerHTML=`<div class="kv plan ${cls}"><div class="top"><div class="k">${dirLabel(dir)} 도착 목표</div><input type="time" id="homeTgt" aria-label="도착 목표 시각" value="${esc(settings['tgt_'+dir]||'')}"></div>${body}</div>`;
+  $('#homeTgt').onchange=ev=>{settings['tgt_'+dir]=ev.target.value;saveSettings();ev.target.blur();renderHome()};
+  const last=done().filter(t=>t.dir===dir).slice(0,4),L=$('#lastTrips');
   L.innerHTML=last.length?last.map(tripRow).join(''):'<div class="note" style="padding:12px 2px">아직 기록이 없어요.</div>';bindTrips(L);
 }
+setInterval(()=>{if(curView==='home'&&!rec&&document.visibilityState==='visible')renderHome()},20000); // 남은 시간이 흐르도록
+document.addEventListener('visibilitychange',()=>{if(curView==='home'&&!rec&&document.visibilityState==='visible')renderHome()});
 $('#segDir').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;settings.dir=b.dataset.v;saveSettings();renderHome()});
 async function goHome(){show('home');await loadTrips();renderHome();checkRecover();setPill('GPS 대기','')}
 $('#btnResHome').addEventListener('click',goHome);
 
 /* ===== 기록 ===== */
-let rec=null,watchId=null,tickTimer=null,saveTimer=null,wake=null,wakeState='',lastFixAt=0,geoErr='',liveSigs=[],liveExp=null;
+let rec=null,watchId=null,tickTimer=null,saveTimer=null,wake=null,wakeState='',lastFixAt=0,geoErr='',liveSigs=[],liveExp=null,liveTyp=null;
 function onVis(){if(!rec)return;rec.vis.push([Date.now(),document.visibilityState]);if(document.visibilityState==='visible'){lockScreen();tickHud()}else saveRec()}
 async function lockScreen(){
   try{
@@ -246,7 +291,7 @@ function onPos(pos){
   rec.pts.push([t,+c.latitude.toFixed(6),+c.longitude.toFixed(6),Math.round(c.accuracy),sp]);
 }
 function onErr(e){geoErr=geoErrText(e);if(e.code===1)toast(geoErr,6000)}
-function prepLive(){liveSigs=buildSignals(TRIPS,rec.dir,settings.sig);const d=new Date();liveExp=expectAt(scoped(),rec.dir,d.getHours()*60+d.getMinutes())}
+function prepLive(){liveSigs=buildSignals(TRIPS,rec.dir,settings.sig);const d=new Date();liveExp=expectAt(scoped(),rec.dir,d.getHours()*60+d.getMinutes(),{weekend:isWeekend(d.getTime())});liveTyp=typicalDist(TRIPS,rec.dir)}
 function attach(){
   lastFixAt=0;geoErr='';prepLive();
   watchId=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:0,timeout:20000});
@@ -274,7 +319,8 @@ function tickHud(){
   else{st.textContent=dirLabel(rec.dir)+' 주행 중';st.className='state go'}
   $('#r-dist').innerHTML=(a.distM/1000).toFixed(1)+' <small>km</small>';
   $('#r-stops').innerHTML=a.stops.length+'<small>회 '+fmtDur(a.stopSec)+'</small>';
-  $('#r-eta').innerHTML=liveExp?hm(minOfDay(a.moved?a.tripStart:now)+liveExp.med)+`<small> ±${Math.max(1,Math.round(liveExp.p80-liveExp.med))}분</small>`:'--';
+  const rem=liveExp?etaRemain(liveExp.med,liveTyp,a.moved?(now-a.tripStart)/1000:0,a.moved?a.distM:0):null;
+  $('#r-eta').innerHTML=rem!=null?fmtTime(now+rem*1000)+`<small> ${Math.max(0,Math.round(rem/60))}분 남음</small>`:'--';
   $('#btnFlip').textContent=`방향: ${dirLabel(rec.dir)} ⇄`;
   $('#r-wake').textContent=wakeState+(a.gaps?` · 끊김 ${a.gaps}회`:'');
   if(age==null)setPill(geoErr?'GPS 오류':'GPS 찾는 중','warn');
@@ -284,7 +330,7 @@ function tickHud(){
   const box=$('#r-adv');let shown=false;
   if(a.moved&&!stale&&liveSigs.length){
     const p=rec.pts[rec.pts.length-1],nx=nextSignal(liveSigs,p[1],p[2],a.distM);
-    if(nx){const ad=advise(nx.sig,nx.d,kmh,now,settings.limit);$('#r-tip').textContent=ad.tip||'다음 '+nx.sig.name;$('#r-tip').className='tip '+ad.lv;$('#r-base').textContent=ad.base;shown=true}
+    if(nx){const ad=advise(nx.sig,nx.d,kmh,now,settings.limit);$('#r-tip').textContent=ad.tip||'다음 '+nx.sig.name;$('#r-tip').className='tip '+ad.lv;$('#r-base').textContent=ad.base;box.className='adv '+ad.lv;shown=true}
   }
   box.classList.toggle('hide',!shown);
   // 자동 종료
@@ -377,7 +423,8 @@ function openResult(t){
 
 /* ===== 시간표 ===== */
 let statDir=settings.dir;
-async function openTime(){show('time');await loadTrips();renderTime()}
+let tripShow=8;
+async function openTime(){tripShow=8;show('time');await loadTrips();renderTime()}
 $('#segStat').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;statDir=b.dataset.v;renderTime()});
 $('#segPer').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;settings.perMode=b.dataset.v;saveSettings();renderTime()});
 function renderTime(){
@@ -388,21 +435,23 @@ function renderTime(){
   h+=`<div class="card"><label style="margin-top:0">${dirLabel(statDir)} · 몇 시까지 도착해야 하나요?</label><input type="time" id="tgt" value="${esc(settings['tgt_'+statDir]||'')}"><div id="tgtOut"></div></div>`;
   if(!ok.length){B.innerHTML=h+`<div class="card"><div class="note" style="margin:0">${dirLabel(statDir)} 기록이 아직 없어요.</div></div>`;bindTgt(ts);$('#tripList').innerHTML='';return}
   const rows=timetable(ts,statDir,10),mx=Math.max(...rows.map(r=>r.p80));
-  h+=`<div class="card"><div class="muted" style="font-size:13px;margin-bottom:6px">출발 시각별 (10분 단위)</div><table><tr><th>출발</th><th>횟수</th><th>보통</th><th>막힐 때</th><th>도착</th></tr>`+
-    rows.map(r=>`<tr><td>${r.label}${r.n<3?' <span class="muted">*</span>':''}<div class="bar" style="width:${Math.round(r.med/mx*100)}%"></div></td><td>${r.n}</td><td>${fmtMin(r.med)}</td><td>${fmtMin(r.p80)}</td><td>${r.arr}</td></tr>`).join('')+`</table><div class="note">* 3회 미만은 참고용. '막힐 때'는 5번 중 4번은 이 안에 들어오는 시간입니다.</div></div>`;
+  h+=`<div class="card"><div class="muted" style="font-size:13px;margin-bottom:4px">출발 시각별 소요시간 (10분 단위)</div><div class="legend"><span>보통</span><span class="p">막힐 때</span></div>`+
+    rows.map(r=>`<div class="tt"><div class="tl">${hm(r.b)}<small>${r.n}회${r.n<3?' *':''}</small></div><div class="tb"><i style="width:${Math.round(r.p80/mx*100)}%"></i><b style="width:${Math.round(r.med/mx*100)}%"></b></div><div class="tv">${Math.round(r.med)===Math.round(r.p80)?fmtMin(r.med):Math.round(r.med)+'~'+fmtMin(r.p80)}<small>${r.arr} 도착</small></div></div>`).join('')+
+    `<div class="note">* 3회 미만은 참고용. '막힐 때'는 5번 중 4번은 이 안에 들어오는 시간입니다.</div></div>`;
   const grp=(fn,order)=>{const g={};ok.forEach(t=>{(g[fn(t)]=g[fn(t)]||[]).push(t.sum.durSec/60)});let ks=Object.keys(g);ks.sort(order||((a,b)=>a<b?-1:1));
     return `<table><tr><th>구분</th><th>횟수</th><th>보통</th><th>최단~최장</th></tr>`+ks.map(k=>`<tr><td>${esc(k)}</td><td>${g[k].length}</td><td>${fmtMin(median(g[k]))}</td><td>${fmtMin(Math.min(...g[k]))}~${fmtMin(Math.max(...g[k]))}</td></tr>`).join('')+`</table>`};
   const od=DAYS.map(d=>d+'요일');
   h+=`<div class="card"><div class="muted" style="font-size:13px;margin-bottom:6px">경로별</div>${grp(t=>t.route+' · '+routeName(t.route))}</div>`;
-  h+=`<div class="card"><div class="muted" style="font-size:13px;margin-bottom:6px">요일별</div>${grp(t=>DAYS[new Date(t.sum.tripStart).getDay()]+'요일',(a,b)=>od.indexOf(a)-od.indexOf(b))}</div>`;
+  h+=`<div class="card"><div class="muted" style="font-size:13px;margin-bottom:6px">평일 · 주말</div>${grp(t=>isWeekend(t.sum.tripStart)?'주말':'평일',(a,b)=>a==='평일'?-1:1)}<details><summary>요일별로 보기</summary>${grp(t=>DAYS[new Date(t.sum.tripStart).getDay()]+'요일',(a,b)=>od.indexOf(a)-od.indexOf(b))}</details></div>`;
   B.innerHTML=h;bindTgt(ts);
-  const L=$('#tripList');L.innerHTML=ok.map(tripRow).join('');bindTrips(L);
+  const L=$('#tripList');L.innerHTML=ok.slice(0,tripShow).map(tripRow).join('')+(ok.length>tripShow?`<button class="btn small" id="btnMore" style="margin:8px 0">더 보기 (${ok.length-tripShow}개 남음)</button>`:'');bindTrips(L);
+  const mb=$('#btnMore');if(mb)mb.onclick=e=>{e.stopPropagation();tripShow+=20;renderTime()};
 }
 function bindTgt(ts){
   const inp=$('#tgt'),out=$('#tgtOut');
   const calc=()=>{const v=inp.value;settings['tgt_'+statDir]=v;saveSettings();if(!v){out.innerHTML='';return}
-    const [H,M]=v.split(':').map(Number),r=recommendDepart(ts,statDir,H*60+M,settings.buf);
-    out.innerHTML=r?`<div class="big" style="margin-top:10px">${hm(r.dep)} 출발</div><div class="note">보통 ${fmtMin(r.med)}, 막히는 날 ${fmtMin(r.p80)} + 여유 ${settings.buf}분 기준 · ${r.near?'이 시간대':'전체'} 기록 ${r.n}회</div>`
+    const [H,M]=v.split(':').map(Number),r=departPlan(ts,statDir,H*60+M,settings.buf,Date.now());
+    out.innerHTML=r?`<div class="big" style="margin-top:10px">${hm(r.dep)} 출발</div><div class="note">보통 ${fmtMin(r.med)}, 막히는 날 ${fmtMin(r.p80)} + 여유 ${settings.buf}분 기준 · ${basis(r,r.weekend)}</div>`
       :`<div class="note">기록이 쌓이면 추천 출발시각이 나옵니다.</div>`};
   inp.onchange=calc;calc();
 }
@@ -460,9 +509,10 @@ $('#btnImportBtn').addEventListener('click',()=>$('#fileImport').click());
 $('#fileImport').addEventListener('change',async e=>{
   const f=e.target.files[0];if(!f)return;
   try{const j=JSON.parse(await f.text());if(j.app!=='commute-log'||!Array.isArray(j.trips))throw 0;
-    for(const t of j.trips)await DB.put(t);
+    const good=j.trips.filter(validTrip);if(!good.length)throw 0;
+    for(const t of good)await DB.put(t);
     if(j.settings&&Array.isArray(j.settings.sig)&&!settings.sig.length){settings.sig=j.settings.sig;saveSettings()}
-    await loadTrips();toast(j.trips.length+'개 기록을 가져왔어요');openSet();
+    await loadTrips();toast(good.length+'개 기록을 가져왔어요'+(good.length<j.trips.length?` (형식이 다른 ${j.trips.length-good.length}개는 건너뜀)`:''));openSet();
   }catch(err){toast('가져올 수 없는 파일이에요')}
   e.target.value='';
 });
