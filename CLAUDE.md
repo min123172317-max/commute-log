@@ -12,6 +12,7 @@
 - **단축어 주소(`?go=1`, `?stop=1`)는 새 탭으로 열릴 수 있습니다.** 두 탭이 같은 기록을 덮어쓰지 않도록 기록마다 주인 탭(`owner`)이 있고, 운행 중 저장은 `DB.putOwned`로만 합니다(`test/tabs.test.js`가 확인합니다).
 - **`core.js`를 고치면 `index.html`과 `sw.js`의 `core.js?v=N`을 같이 올립니다.** 안 올리면 폰에 저장된 옛 계산 파일이 계속 쓰입니다(시험이 두 번호가 같은지 확인합니다).
 - **속도 조언은 제한속도를 넘는 숫자를 내지 않습니다.** 시험으로 강제되어 있으니 조언 문구를 바꾸면 시험도 같이 봅니다.
+- **실제 지도(`lib/leaflet`)는 결과 화면에서 누를 때만 열립니다.** 지도 그림을 OpenStreetMap에서 받아 와서 보는 지역이 그 서버에 전달되기 때문입니다. 저절로 열리게 바꾸지 않습니다(`test/map.test.js`가 누르기 전 바깥 접속을 막습니다).
 - 계산은 `core.js`(화면 없음, node와 브라우저 공용), 화면은 `index.html` 한 파일입니다. 새 화면 요소는 `index.html`에 이미 있는 `.card` `.kv` `.seg` `.tt` `.plan`을 견본 삼아 맞춥니다.
 
 ## 확인하는 법
@@ -20,6 +21,8 @@
 node test/core.test.js
 NODE_PATH=$(npm root -g) node test/ui.test.js <스크린샷 폴더>
 NODE_PATH=$(npm root -g) node test/tabs.test.js <스크린샷 폴더>
+NODE_PATH=$(npm root -g) node test/map.test.js <스크린샷 폴더>   # 지도 + 읽기 쉬움(axe-core). 처음이면 npm i --prefix test
+sh test/secrets.sh                                              # 비밀번호·키 검사(gitleaks). git add 뒤, 올리기 전에
 ```
 
 화면 시험은 휴대폰 크기(390×844, 320 폭 포함)로 가짜 주행을 한 번 돌리고 스크린샷을 남깁니다. 화면을 고쳤으면 스크린샷을 직접 열어 보고 반영합니다. 숫자 논리를 고칠 때는 손으로 따라갈 수 있는 작은 예를 `core.test.js`에 먼저 적습니다(9~11번 시험이 견본).

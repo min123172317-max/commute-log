@@ -61,6 +61,8 @@ th{color:var(--sub);font-weight:600;font-size:12px}
 .trip .a{font-weight:600}.trip .b{font-size:13px;color:var(--sub)}
 .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:8px;background:#1d2b3d;color:#9fc8ff;margin-left:6px}
 .tag.c{background:#3a2c10;color:var(--warn)}
+/* z-index:0 → 지도 안쪽 층(400~1000)이 아래 메뉴를 덮지 않게 가둠 */
+.map{height:320px;border:1px solid var(--line);border-radius:12px;overflow:hidden;position:relative;z-index:0;color:#111}
 svg.route{width:100%;height:auto;background:#0f151c;border:1px solid var(--line);border-radius:12px}
 details{margin-top:10px}summary{color:var(--sub);font-size:14px;padding:6px 0}
 .muted{color:var(--sub)}
@@ -156,11 +158,11 @@ code{font-size:12px;word-break:break-all;color:#9fc8ff}
 <section id="v-set" class="hide">
   <div class="card">
     <div class="note" style="margin-top:0">이름·위치·기록은 이 폰 안에만 저장됩니다(공개된 코드에는 올라가지 않음).</div>
-    <label>경로 A 이름 (주로 다니는 길)</label><input type="text" id="setA" placeholder="예: 평소 길">
-    <label>경로 B 이름 (주유소 길)</label><input type="text" id="setB" placeholder="예: 주유소 길">
-    <label>속도 조언 상한 (도로 제한속도, km/h)</label><input type="number" id="setLim" inputmode="numeric">
-    <label>도착 여유 (분) — 추천 출발시각에 더하는 여유</label><input type="number" id="setBuf" inputmode="numeric">
-    <label>이번 다이아 시작일 (이날부터의 기록만 '이번 다이아'로 셈)</label><input type="date" id="setPer">
+    <label for="setA">경로 A 이름 (주로 다니는 길)</label><input type="text" id="setA" placeholder="예: 평소 길">
+    <label for="setB">경로 B 이름 (주유소 길)</label><input type="text" id="setB" placeholder="예: 주유소 길">
+    <label for="setLim">속도 조언 상한 (도로 제한속도, km/h)</label><input type="number" id="setLim" inputmode="numeric">
+    <label for="setBuf">도착 여유 (분) — 추천 출발시각에 더하는 여유</label><input type="number" id="setBuf" inputmode="numeric">
+    <label for="setPer">이번 다이아 시작일 (이날부터의 기록만 '이번 다이아'로 셈)</label><input type="date" id="setPer">
     <button class="btn" id="btnSaveSet">저장</button>
   </div>
   <h2>한 번에 켜기 (단축어)</h2>
@@ -395,9 +397,10 @@ function checkRecover(){
 }
 
 /* ===== 결과 ===== */
+const routePts=t=>t.pts.filter(p=>(p[3]==null||p[3]<=50)&&p[0]>=t.sum.tripStart-10000&&p[0]<=t.sum.tripEnd+10000);
 function routeSvg(t){
   const s=t.sum;if(!s||!s.moved||s.coarse)return '';
-  const pts=t.pts.filter(p=>(p[3]==null||p[3]<=50)&&p[0]>=s.tripStart-10000&&p[0]<=s.tripEnd+10000);
+  const pts=routePts(t);
   if(pts.length<2)return '';
   const la0=mean(pts.map(p=>p[1])),kx=Math.cos(la0*Math.PI/180),X=p=>p[2]*kx,Y=p=>-p[1];
   let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
@@ -407,7 +410,29 @@ function routeSvg(t){
   const step=Math.max(1,Math.floor(pts.length/600)),line=pts.filter((p,i)=>i%step===0).map(p=>px(p)+','+py(p)).join(' ');
   let dots='';s.stops.forEach(st=>{const q=[0,st.la,st.lo],r=Math.min(10,3+st.dur/25);dots+=`<circle cx="${px(q)}" cy="${py(q)}" r="${r.toFixed(1)}" fill="#ff5c5c" fill-opacity=".55" stroke="#ff5c5c"/>`});
   const a=pts[0],b=pts[pts.length-1];
-  return `<div class="card"><svg class="route" viewBox="0 0 ${W} ${H}"><polyline points="${line}" fill="none" stroke="#4ea1ff" stroke-width="2.5" stroke-linejoin="round"/>${dots}<circle cx="${px(a)}" cy="${py(a)}" r="6" fill="#3ddc84"/><circle cx="${px(b)}" cy="${py(b)}" r="6" fill="#fff"/></svg><div class="note">초록=출발 · 흰색=도착 · 빨강=정차(클수록 오래)</div></div>`;
+  return `<div class="card" id="routeCard"><svg class="route" viewBox="0 0 ${W} ${H}"><polyline points="${line}" fill="none" stroke="#4ea1ff" stroke-width="2.5" stroke-linejoin="round"/>${dots}<circle cx="${px(a)}" cy="${py(a)}" r="6" fill="#3ddc84"/><circle cx="${px(b)}" cy="${py(b)}" r="6" fill="#fff"/></svg><div class="note">초록=출발 · 흰색=도착 · 빨강=정차(클수록 오래)</div><button class="btn small" id="btnMap">실제 지도로 보기</button></div>`;
+}
+// 실제 지도(Leaflet, lib/leaflet). 누를 때만 지도 서버에 접속함: 지도 그림을 받으려면 보는 지역이 그 서버에 전달되기 때문.
+let leafletP=null;
+function loadLeaflet(){
+  if(!leafletP)leafletP=new Promise((ok,no)=>{
+    const c=document.createElement('link');c.rel='stylesheet';c.href='lib/leaflet/leaflet.css';
+    const j=document.createElement('script');j.src='lib/leaflet/leaflet.js';let n=0;const one=()=>{if(++n===2)ok()};
+    c.onload=j.onload=one;c.onerror=j.onerror=()=>{leafletP=null;no(new Error('지도 파일'))};document.head.append(c,j)});
+  return leafletP;
+}
+async function openMap(t){
+  const card=$('#routeCard'),btn=$('#btnMap');if(!card||!btn)return;btn.disabled=true;btn.textContent='지도 여는 중…';
+  try{await loadLeaflet()}catch(e){btn.disabled=false;btn.textContent='실제 지도로 보기';toast('인터넷이 연결되면 지도를 볼 수 있어요');return}
+  if(!card.isConnected)return;
+  const box=document.createElement('div');box.className='map';card.querySelector('svg.route').replaceWith(box);btn.remove();
+  const pts=routePts(t),step=Math.max(1,Math.floor(pts.length/1500)),line=pts.filter((p,i)=>i%step===0||i===pts.length-1).map(p=>[p[1],p[2]]);
+  const m=L.map(box,{zoomAnimation:false});m.attributionControl.setPrefix(false);
+  let bad=false;L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'})
+    .on('tileerror',()=>{if(!bad){bad=true;toast('지도 그림을 못 받아 경로만 보여요')}}).addTo(m);
+  const pl=L.polyline(line,{color:'#0a5fd0',weight:5,opacity:.85}).addTo(m);m.fitBounds(pl.getBounds(),{padding:[18,18]});
+  t.sum.stops.forEach((st,i)=>L.circleMarker([st.la,st.lo],{radius:Math.min(14,7+st.dur/25),color:'#c62828',weight:2,fillColor:'#ff5c5c',fillOpacity:.6}).bindPopup(`정차 ${i+1} · ${fmtDur(st.dur)}`).addTo(m));
+  const end=(q,c)=>L.circleMarker(q,{radius:8,color:'#111',weight:2,fillColor:c,fillOpacity:1}).addTo(m);end(line[0],'#3ddc84');end(line[line.length-1],'#fff');
 }
 function openResult(t){
   const s=t.sum;let h='';
@@ -442,6 +467,7 @@ function openResult(t){
     <tr><td>정확도 중앙값</td><td>${acc.length?median(acc)+'m':'-'}</td></tr>
     <tr><td>끝난 방식</td><td>${({auto:'자동(도착 감지)',manual:'직접 누름',stopurl:'단축어',recover:'복구',gpx:'위치 기록 앱'})[t.endedBy]||'-'}</td></tr></table></div></details>`;
   $('#resultBody').innerHTML=h;
+  const mb=$('#btnMap');if(mb)mb.onclick=()=>openMap(t);
   const seg=$('#resRoute');
   if(seg){const paint=()=>seg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===t.route));paint();
     seg.onclick=async e=>{const b=e.target.closest('button');if(!b)return;t.route=b.dataset.v;t.routeWhy='직접 고름';await DB.put(t);paint()}}

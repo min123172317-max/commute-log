@@ -13,6 +13,7 @@
 | `index.html` | 화면 |
 | `core.js` | 계산(운행 분석, 경로 판별, 신호 학습, 시간표) |
 | `sw.js` | 인터넷 없는 곳(지하 주차장)에서도 열리게 저장 |
+| `lib/leaflet/` | 실제 지도(Leaflet 1.9.4, BSD-2) |
 | `v1.html` | 옛 버전(같은 기록을 씀) |
 | `docs/PLAN.md` | 방향·단계별 계획·한계 |
 | `docs/SHORTCUT.md` | 단축어 자동화 설정 순서 |
