@@ -12,7 +12,7 @@ const accOk=p=>p[3]==null||p[3]<=50;
 /* ===== 한 번의 운행 분석 ===== */
 function analyze(pts,live){
   const n=pts.length;
-  const r={ver:2,n,gaps:0,maxGap:0,tripStart:null,tripEnd:null,durSec:0,distM:0,stops:[],stopSec:0,moveSec:0,avgKmh:0,curKmh:null,lastAcc:null,active:null,moved:false,a:null,b:null};
+  const r={ver:2,n,gaps:0,maxGap:0,holeM:0,holeSec:0,tripStart:null,tripEnd:null,durSec:0,distM:0,stops:[],stopSec:0,moveSec:0,avgKmh:0,curKmh:null,lastAcc:null,active:null,moved:false,a:null,b:null};
   if(!n)return r;
   const v=new Array(n).fill(null);let prevU=-1;
   for(let i=0;i<n;i++){
@@ -37,7 +37,7 @@ function analyze(pts,live){
   const od=new Array(n).fill(0);let lu=-1,acc=0;
   for(let i=s0;i<=e;i++){
     if(accOk(pts[i])){
-      if(lu>=0){const q=pts[lu],p=pts[i],dt=(p[0]-q[0])/1000,d=hav(q[1],q[2],p[1],p[2]);if(dt>0&&d/dt*3.6>=3)acc+=d}
+      if(lu>=0){const q=pts[lu],p=pts[i],dt=(p[0]-q[0])/1000,d=hav(q[1],q[2],p[1],p[2]);if(dt>0&&d/dt*3.6>=3)acc+=d;if(dt>30&&d>=100){r.holeM+=d;r.holeSec+=dt}}
       lu=i;
     }
     od[i]=acc;
@@ -73,12 +73,15 @@ function finalizeTrip(t,endT,by){
   t.sum=s;return t;
 }
 const okTrip=t=>t.status==='done'&&t.sum&&t.sum.moved&&t.sum.durSec>=180;
-const fullTrip=t=>okTrip(t)&&!t.sum.coarse&&t.sum.a&&t.sum.distM>=1000;
+const endsTrip=t=>okTrip(t)&&!t.sum.coarse&&t.sum.a&&t.sum.distM>=1000; // 출발·도착 위치를 믿을 수 있음
+/* 중간에 1km 넘게 위치가 빈 기록은 그 구간의 신호를 '안 걸림'으로 잘못 세게 되므로 신호·경로 비교에서 뺌 */
+const holed=t=>!!t.sum&&t.sum.holeM>=1000;
+const fullTrip=t=>endsTrip(t)&&!holed(t);
 
 /* ===== 집·직장 위치를 기록에서 스스로 배움(폰 안에만 저장) ===== */
 function learnPlaces(trips){
   const H=[],W=[];
-  trips.filter(fullTrip).forEach(t=>{const s=t.sum;if(t.dir==='out'){H.push(s.a);W.push(s.b)}else{W.push(s.a);H.push(s.b)}});
+  trips.filter(endsTrip).forEach(t=>{const s=t.sum;if(t.dir==='out'){H.push(s.a);W.push(s.b)}else{W.push(s.a);H.push(s.b)}});
   const mid=a=>a.length?[median(a.map(x=>x[0])),median(a.map(x=>x[1]))]:null;
   return {home:mid(H),work:mid(W),n:H.length};
 }
@@ -253,4 +256,51 @@ function etaRemain(medMin,typDistM,elapsedSec,distM){
 function typicalDist(trips,dir){return median(trips.filter(t=>fullTrip(t)&&t.dir===dir).map(t=>t.sum.distM))}
 /* 가져오기 파일의 기록이 이 앱 형식인지 확인(깨진 기록 하나가 목록 전체를 못 쓰게 만들지 않도록) */
 const validTrip=t=>!!t&&typeof t.id==='string'&&typeof t.startedAt==='number'&&Array.isArray(t.pts)&&t.status==='done'&&(t.dir==='out'||t.dir==='in');
-if(typeof module!=='undefined')module.exports={analyze,finalizeTrip,okTrip,fullTrip,learnPlaces,guessDir,sampleTrack,classifyRoute,buildSignals,phaseFit,autoCycle,sigModel,nextSignal,advise,timetable,expectAt,recommendDepart,departPlan,etaRemain,typicalDist,validTrip,isWeekend,durNear,hav,median,pctile,mean,hm,minOfDay,DAYS,pad};
+/* ===== 위치 기록 앱(GPX) 가져오기 =====
+   사파리는 뒤로 가면 위치를 못 받으므로, 뒤에서도 기록하는 앱의 파일로 빈 구간을 채웁니다. */
+function parseGpx(text){
+  const out=[],re=/<trkpt\b([^>]*)>([\s\S]*?)<\/trkpt>/g;let m;
+  while((m=re.exec(text))){
+    const la=/\blat\s*=\s*["']([^"']+)/.exec(m[1]),lo=/\blon\s*=\s*["']([^"']+)/.exec(m[1]),tm=/<time>\s*([^<]+?)\s*<\/time>/.exec(m[2]);
+    if(!la||!lo||!tm)continue;
+    const t=Date.parse(tm[1]);if(!isFinite(t)||!isFinite(+la[1])||!isFinite(+lo[1]))continue;
+    out.push([t,+(+la[1]).toFixed(6),+(+lo[1]).toFixed(6),null,null]);
+  }
+  out.sort((a,b)=>a[0]-b[0]);
+  return out.filter((p,i)=>!i||p[0]-out[i-1][0]>=400);
+}
+/* 기록 앱은 2m 넘게 움직일 때만 점을 남겨서 신호 대기가 '빈 시간'으로 보입니다.
+   거의 안 움직인(3km/h 미만) 빈 시간은 서 있던 것으로 보고 정지 점을 넣습니다. 멀리 움직인 빈 시간은 그대로 둡니다. */
+function fillStops(pts){
+  const out=[];
+  pts.forEach((p,i)=>{
+    if(i){const q=pts[i-1],dt=(p[0]-q[0])/1000;
+      if(dt>=3&&dt<=1200&&hav(q[1],q[2],p[1],p[2])/dt*3.6<3)for(let t=q[0]+1000;t<p[0]-500;t+=1000)out.push([t,q[1],q[2],null,0]);}
+    out.push(p);
+  });
+  return out;
+}
+/* 하루 종일 켜 둔 파일도 되도록, 20분 넘게 차가 안 움직인 곳에서 운행을 나눔 */
+function splitTrips(pts){
+  const segs=[];let from=0,last=null;
+  for(let i=1;i<pts.length;i++){
+    const q=pts[i-1],p=pts[i],dt=(p[0]-q[0])/1000,d=hav(q[1],q[2],p[1],p[2]);
+    if(d/dt*3.6<7)continue;
+    if(last!=null&&q[0]-last>=20*60000&&dt<1200){segs.push(pts.slice(from,i-1));from=i-1}
+    else if(dt>=1200){segs.push(pts.slice(from,i));from=i}
+    last=p[0];
+  }
+  segs.push(pts.slice(from));
+  return segs.map(fillStops).filter(s=>{const a=analyze(s,false);return a.moved&&a.durSec>=180&&a.distM>=1000});
+}
+/* 같은 때의 사파리 기록이 있으면 파일이 덮는 시간만 바꿔 끼우고, 파일 밖의 점은 살림 */
+function mergeTrack(t,seg){
+  const g0=seg[0][0],g1=seg[seg.length-1][0];
+  t.pts=t.pts.filter(p=>p[0]<g0||p[0]>g1).concat(seg).sort((a,b)=>a[0]-b[0]);
+  if(t.endedAt-t.pts[t.pts.length-1][0]>600000)finalizeTrip(t,t.endedAt,t.endedBy); // 파일이 중간까지만 있음 → 끝은 여전히 시각으로
+  else t.sum=analyze(t.pts,false);
+  t.gpx=true;return t;
+}
+const overlapTrip=(trips,seg)=>{const g0=seg[0][0],g1=seg[seg.length-1][0];
+  return trips.filter(t=>t.status==='done'&&t.startedAt<g1&&(t.endedAt||0)>g0).map(t=>({t,o:Math.min(t.endedAt,g1)-Math.max(t.startedAt,g0)})).filter(x=>x.o>=120000).sort((a,b)=>b.o-a.o).map(x=>x.t)[0]||null};
+if(typeof module!=='undefined')module.exports={parseGpx,fillStops,splitTrips,mergeTrack,overlapTrip,endsTrip,holed,analyze,finalizeTrip,okTrip,fullTrip,learnPlaces,guessDir,sampleTrack,classifyRoute,buildSignals,phaseFit,autoCycle,sigModel,nextSignal,advise,timetable,expectAt,recommendDepart,departPlan,etaRemain,typicalDist,validTrip,isWeekend,durNear,hav,median,pctile,mean,hm,minOfDay,DAYS,pad};

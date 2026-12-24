@@ -69,4 +69,19 @@ const fs=require('fs'),rd2=f=>fs.readFileSync(require('path').join(__dirname,'..
 const vi=/core\.js\?v=(\d+)/.exec(rd2('index.html')),vs=/core\.js\?v=(\d+)/.exec(rd2('sw.js'));assert(vi&&vs&&vi[1]===vs[1],'core.js 판 번호가 index.html과 sw.js에서 다름');
 // 14) 공개 저장소: 실제 좌표처럼 보이는 숫자(소수 4자리 이상 위·경도)가 앱 파일에 없어야 함
 for(const f of ['index.html','core.js','sw.js','README.md','CLAUDE.md','docs/PLAN.md','docs/SHORTCUT.md'])assert(!/\b(3[3-8]|12[4-9]|13[01])\.\d{4,}\b/.test(rd2(f)),f+'에 좌표로 보이는 숫자');
+// 15) 위치 기록 앱(GPX): 2m 넘게 움직일 때만 점이 남는 파일에서도 정차·소요시간이 원래 기록과 같아야 함
+const toGpx=pts=>{let l=null;const k=pts.filter(p=>{if(l&&C.hav(l[1],l[2],p[1],p[2])<(p[4]<0.3?9:2))return false;l=p;return true});
+  return '<?xml version="1.0"?><gpx><trk><trkseg>'+k.map(p=>`<trkpt lat="${p[1]}" lon="${p[2]}">\n<ele>10</ele><time>${new Date(p[0]).toISOString()}</time></trkpt>`).join('')+'</trkseg></trk></gpx>'};
+const src=trips.find(t=>t.dir==='out'&&t.sum.stops.length>=2),segs=C.splitTrips(C.parseGpx(toGpx(src.pts)));assert.strictEqual(segs.length,1);
+const gs=C.analyze(segs[0],false);console.log('GPX',Math.round(gs.durSec),gs.stops.map(x=>Math.round(x.dur)),'원래',Math.round(src.sum.durSec),src.sum.stops.map(x=>Math.round(x.dur)));
+assert(Math.abs(gs.durSec-src.sum.durSec)<=15);assert.strictEqual(gs.stops.length,src.sum.stops.length);gs.stops.forEach((x,i)=>assert(Math.abs(x.dur-src.sum.stops[i].dur)<=8));
+// 하루 종일 켜 둔 파일(출근+퇴근) → 운행 2개
+assert.strictEqual(C.splitTrips(C.parseGpx(toGpx(trips[0].pts.concat(trips[1].pts)))).length,2);
+// 중간 5분이 빈 사파리 기록: 신호 분석에서 빠졌다가, 파일로 채우면 다시 들어감
+const cutT={...src,id:'cut',pts:src.pts.filter((p,i)=>i<150||i>450)};C.finalizeTrip(cutT,src.endedAt,'manual');
+assert(C.holed(cutT)&&!C.fullTrip(cutT)&&C.endsTrip(cutT)&&Math.abs(cutT.sum.durSec-src.sum.durSec)<=2);
+assert.strictEqual(C.overlapTrip([cutT],segs[0]),cutT);C.mergeTrack(cutT,segs[0]);assert(C.fullTrip(cutT)&&cutT.sum.stops.length===src.sum.stops.length);
+// 시작 직후 끊긴 간이 기록도 온전해짐 / 엉뚱한 파일은 빈 결과
+const co={id:'co',dir:'out',route:'A',startedAt:src.startedAt,pts:[],status:'recording'};C.finalizeTrip(co,src.endedAt,'stopurl');assert(co.sum.coarse);C.mergeTrack(co,segs[0]);assert(!co.sum.coarse&&C.fullTrip(co));
+assert.deepStrictEqual(C.splitTrips(C.parseGpx('hello')),[]);
 console.log('모든 시험 통과');
