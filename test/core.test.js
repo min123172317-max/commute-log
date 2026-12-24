@@ -84,4 +84,13 @@ assert.strictEqual(C.overlapTrip([cutT],segs[0]),cutT);C.mergeTrack(cutT,segs[0]
 // 시작 직후 끊긴 간이 기록도 온전해짐 / 엉뚱한 파일은 빈 결과
 const co={id:'co',dir:'out',route:'A',startedAt:src.startedAt,pts:[],status:'recording'};C.finalizeTrip(co,src.endedAt,'stopurl');assert(co.sum.coarse);C.mergeTrack(co,segs[0]);assert(!co.sum.coarse&&C.fullTrip(co));
 assert.deepStrictEqual(C.splitTrips(C.parseGpx('hello')),[]);
+// 16) 화면을 끄고 운전: 출발 때 잠깐, 도착해서 화면을 켠 뒤 잠깐만 위치가 있음 → 소요시간은 그 사이 전체여야 함
+const off=(from,to)=>{const p=src.pts,L=p[p.length-1],q=p.slice(0,from).concat(p.slice(to));for(let k=1;k<=40;k++)q.push([L[0]+k*1000,L[1],L[2],10,0]);
+  const t={id:'off',dir:'out',route:'A',startedAt:src.startedAt,pts:q,status:'recording'};return C.finalizeTrip(t,L[0]+41000,'manual')};
+const real=src.sum.durSec,endI=src.pts.length;
+for(const [name,a] of [['달리다 끔',120],['출발 전에 끔',10]]){const t=off(a,endI);console.log('화면 끔 ·',name,Math.round(t.sum.durSec),'실제',Math.round(real));
+  assert(Math.abs(t.sum.durSec-real)<=60,name+' '+t.sum.durSec);assert(!C.fullTrip(t))}
+// 신호에 서 있다가 끄고, 한참 뒤 다른 신호에서 켬 → 그 사이를 통째로 '정차'로 세면 안 됨(20분 정차로 보고 자동 종료됨)
+{const st=src.sum.stops,p=src.pts,A=p.findIndex(q=>q[0]>=st[0].t0+12000),B=p.findIndex(q=>q[0]>=st[1].t0+3000),B2=p.findIndex(q=>q[0]>=st[1].t0+12000);
+ const lv=C.analyze(p.slice(0,A).concat(p.slice(B,B2)),true);assert(lv.active&&lv.active.dur<30,'정차 '+(lv.active&&lv.active.dur))}
 console.log('모든 시험 통과');

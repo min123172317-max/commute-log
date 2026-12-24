@@ -57,6 +57,13 @@ const srv=http.createServer((q,r)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
     const c=await s.open('');await c.click('#rcNow');await c.waitForSelector('#v-result:not(.hide)',{timeout:3000});
     const r=await s.db(c);assert.strictEqual(r[0].status,'done');assert(r[0].min>=36&&r[0].min<=38,'분 '+r[0].min);await s.ctx.close();
   });
+  await check('화면을 끄고 운전하다 도착해서 켜면(탭은 살아 있음) 전체 시간이 남음',async()=>{
+    const s=await fresh(),a=await s.open('?go=1');await s.drive(a,0,120);await s.ctx.clock.runFor(30*60000);
+    const L=pts[pts.length-1];for(let i=0;i<15;i++){await a.evaluate(q=>window.__cb&&window.__cb({coords:{latitude:q[1],longitude:q[2],accuracy:10,speed:0}}),L);await s.ctx.clock.runFor(1000)}
+    assert(await a.isVisible('#v-rec'),'누르기 전에 끝남');await a.click('#btnStop');await a.waitForSelector('#v-result:not(.hide)',{timeout:3000});
+    const r=await s.db(a);assert(r[0].min>=31&&r[0].min<=33,'분 '+r[0].min);assert(/화면을 다시 켠 때/.test(await a.textContent('#resultBody')));
+    await a.screenshot({path:(process.argv[2]||'.')+'/off.png',fullPage:true});await s.ctx.close();
+  });
   await check('위치 기록 앱 파일로 끊긴 기록을 채움(두 번 넣어도 하나)',async()=>{
     const s=await fresh(),a=await s.open('?go=1');const t0=await a.evaluate(()=>Date.now());
     await s.drive(a,0,100);await s.ctx.clock.runFor(700000);const z=await s.open('?stop=1');await z.waitForSelector('#v-result:not(.hide)',{timeout:3000});

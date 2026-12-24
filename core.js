@@ -25,10 +25,17 @@ function analyze(pts,live){
     v[i]=s;
   }
   r.curKmh=v[n-1];r.lastAcc=pts[n-1][3];
+  // 위치가 빈 사이 차로 옮겨 감(화면을 끄고 운전): [빈 구간 직전 점, 직후 점]
+  const holes=new Map();let hq=-1;
+  for(let i=0;i<n;i++){if(!accOk(pts[i]))continue;
+    if(hq>=0){const q=pts[hq],p=pts[i],dt=(p[0]-q[0])/1000;if(dt>30){const d=hav(q[1],q[2],p[1],p[2]);if(d>=1000||(d>=300&&d/dt*3.6>=7))holes.set(i,hq)}}
+    hq=i}
   let s0=-1,e0=-1;
   for(let i=0;i<n;i++){if(v[i]!=null&&v[i]>=7&&(i===n-1||v[i+1]==null||v[i+1]>=5)){s0=i;break}}
+  for(const h of holes.values())if(s0<0||h<s0)s0=h;
   if(s0<0)return r;
   for(let i=n-1;i>=0;i--){if(v[i]!=null&&v[i]>=7&&(i===0||v[i-1]==null||v[i-1]>=5)){e0=i;break}}
+  for(const i of holes.keys())if(i>=e0){e0=i;r.endHole=true}
   if(e0<s0)e0=s0;
   const e=live?n-1:e0;
   r.moved=true;r.tripStart=pts[s0][0];r.tripEnd=pts[e][0];
@@ -46,6 +53,9 @@ function analyze(pts,live){
   // 정차: 3km/h 미만 5초 이상 → 6km/h 이상이면 끝
   let cand=-1,act=null;
   for(let i=s0;i<=e;i++){
+    if(holes.has(i)){ // 빈 구간을 건너 정차가 이어진 것으로 세지 않음
+      if(act){const t1=pts[holes.get(i)][0];r.stops.push({t0:act.t0,t1,dur:(t1-act.t0)/1000,la:act.la,lo:act.lo,od:act.od});act=null}
+      cand=-1}
     const sp=v[i];if(sp==null)continue;
     if(act){if(sp>=6){const t1=pts[i][0];r.stops.push({t0:act.t0,t1,dur:(t1-act.t0)/1000,la:act.la,lo:act.lo,od:act.od});act=null}}
     else if(sp<3){if(cand<0)cand=i;else if(pts[i][0]-pts[cand][0]>=5000){act={t0:pts[cand][0],la:pts[cand][1],lo:pts[cand][2],od:Math.round(od[cand])};cand=-1}}
