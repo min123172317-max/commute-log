@@ -51,6 +51,8 @@ body.recmode .kv{background:#000}
 label{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px}
 input[type=text],input[type=number],input[type=time],input[type=date]{width:100%;background:#0f151c;border:1px solid var(--line);color:var(--tx);border-radius:10px;padding:12px;font-size:16px}
 table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+/* 표 안의 '지도'처럼 작은 글자도 손가락으로 눌리게 누르는 넓이만 44px쯤으로 */
+td a{display:inline-block;padding:14px 10px;margin:-14px -4px -14px -10px}
 th,td{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right}
 th:first-child,td:first-child{text-align:left}
 td:not(:first-child),th:not(:first-child){white-space:nowrap}
